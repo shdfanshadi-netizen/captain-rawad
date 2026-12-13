@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#060918" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Capt. Rawad" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon.png" />
+  <title>Captain Rawad: Galaxy Defender</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      margin: 0;
+      background: #060918;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      color: #fff;
+    }
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 440px;
+      max-width: 95vw;
+      margin-bottom: 8px;
+      gap: 6px;
+    }
+    .banner {
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      color: #38bdf8;
+      text-transform: uppercase;
+      text-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .toolbar-actions {
+      display: flex;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .tool-btn {
+      background: #1e293b;
+      color: #facc15;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tool-btn:hover { background: #334155; }
+    #installBtn {
+      background: #0284c7;
+      color: #fff;
+      border-color: #38bdf8;
+      display: none;
+    }
+    canvas {
+      border: 2px solid #1e293b;
+      border-radius: 14px;
+      background: radial-gradient(circle at bottom, #172554 0%, #090d16 55%, #02040a 100%);
+      box-shadow: 0 0 32px rgba(56, 189, 248, 0.28);
+      max-width: 95vw;
+      max-height: 68vh;
+    }
+    .controls {
+      display: flex;
+      gap: 14px;
+      margin-top: 12px;
+      width: 440px;
+      max-width: 95vw;
+      justify-content: space-between;
+    }
+    .controls button {
+      flex: 1;
+      padding: 15px;
+      font-size: 18px;
+      font-weight: bold;
+      border: none;
+      border-radius: 12px;
+      background: #1e293b;
+      color: #38bdf8;
+      box-shadow: 0 4px 0 #0f172a;
+      cursor: pointer;
+    }
+    .controls button:active {
+      transform: translateY(3px);
+      box-shadow: 0 1px 0 #0f172a;
+      background: #334155;
+    }
+    #fireBtn {
+      background: #f97316;
+      color: #fff;
+      box-shadow: 0 4px 0 #9a3412;
+    }
+    #fireBtn:active { background: #ea580c; }
+  </style>
+</head>
+<body>
+
+  <div class="top-bar">
+    <div class="banner" id="bannerTitle">🛡️ CAPT. RAWAD</div>
+    <div class="toolbar-actions">
+      <button class="tool-btn" id="installBtn" type="button">📲 Install</button>
+      <button class="tool-btn" id="nameBtn" type="button">✏️ Name</button>
+      <label class="tool-btn" for="photoInput">📸 Pic</label>
+      <input type="file" id="photoInput" accept="image/*" style="display:none" />
+    </div>
+  </div>
+
+  <canvas id="game" width="440" height="600"></canvas>
+
+  <div class="controls">
+    <button id="leftBtn">◀ LEFT</button>
+    <button id="fireBtn">⚡ BLAST</button>
+    <button id="rightBtn">RIGHT ▶</button>
+  </div>
+
+  <script>
+    // Register Service Worker for Offline App Mode
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    // Handle One-Tap App Install Prompt (Android / Chrome / Edge)
+    let deferredPrompt;
+    const installBtn = document.getElementById('installBtn');
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn.style.display = 'inline-block';
+    });
+    installBtn.addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      installBtn.style.display = 'none';
+    });
+
+    // ==========================================
+    // CAPTAIN RAWAD'S FUN TWEAK PANEL
+    // ==========================================
+    const RAWAD_CONFIG = {
+      defaultPilotName: 'CAPT. RAWAD',
+      photoFile: 'icon.png',
+      shipColor: '#38bdf8',
+      startingLives: 3,
+      playerSpeed: 6.5,
+      bulletSpeed: 10,
+      powerUpDurationMs: 7000
+    };
+
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const bannerEl = document.getElementById('bannerTitle');
+
+    let pilotName = localStorage.getItem('rawadPilotName') || RAWAD_CONFIG.defaultPilotName;
+    function setPilotName(name) {
+      const cleaned = (name || '').trim().toUpperCase().slice(0, 18);
+      if (!cleaned) return;
+      pilotName = cleaned;
+      try { localStorage.setItem('rawadPilotName', pilotName); } catch (err) {}
+      bannerEl.textContent = `🛡️ ${pilotName}`;
+      document.title = `${pilotName}: Galaxy Defender`;
+    }
+    setPilotName(pilotName);
+
+    document.getElementById('nameBtn').addEventListener('click', () => {
+      const entered = prompt('Enter Pilot Name:', pilotName);
+      if (entered !== null) setPilotName(entered);
+    });
+
+    const pilotImg = new Image();
+    let pilotImgLoaded = false;
+    pilotImg.onload = () => { pilotImgLoaded = true; };
+    pilotImg.onerror = () => { pilotImgLoaded = false; };
+
+    const savedPhoto = localStorage.getItem('rawadPilotPhoto');
+    pilotImg.src = savedPhoto ? savedPhoto : RAWAD_CONFIG.photoFile;
+
+    document.getElementById('photoInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          const off = document.createElement('canvas');
+          off.width = 160;
+          off.height = 160;
+          const octx = off.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          octx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 160, 160);
+          const dataUrl = off.toDataURL('image/jpeg', 0.85);
+          try { localStorage.setItem('rawadPilotPhoto', dataUrl); } catch (err) {}
+          pilotImg.src = dataUrl;
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSound(type) {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+
+      if (type === 'laser') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(820, now);
+        osc.frequency.exponentialRampToValueAtTime(200, now + 0.11);
+        gain.gain.setValueAtTime(0.09, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.11);
+        osc.start(now);
+        osc.stop(now + 0.11);
+      } else if (type === 'boom') {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(150, now);
+        osc.frequency.exponentialRampToValueAtTime(35, now + 0.22);
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.22);
+        osc.start(now);
+        osc.stop(now + 0.22);
+      } else if (type === 'power') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(440, now);
+        osc.frequency.exponentialRampToValueAtTime(880, now + 0.18);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+        osc.start(now);
+        osc.stop(now + 0.18);
+      }
+    }
+
+    const MONSTER_STYLES = [
+      { body: '#ef4444', horn: '#fca5a5', eye: '#fef08a', tentacle: '#dc2626' },
+      { body: '#a855f7', horn: '#e9d5ff', eye: '#4ade80', tentacle: '#9333ea' },
+      { body: '#10b981', horn: '#a7f3d0', eye: '#fde047', tentacle: '#059669' }
+    ];
+
+    let score = 0;
+    let highScore = Number(localStorage.getItem('rawadHighScore') || 0);
+    let health = RAWAD_CONFIG.startingLives;
+    let gameOver = false;
+    let doubleLaserUntil = 0;
+    let shieldUntil = 0;
+
+    const player = { x: 190, y: 515, w: 60, h: 56, speed: RAWAD_CONFIG.playerSpeed };
+    const bullets = [];
+    const enemies = [];
+    const powerUps = [];
+    const particles = [];
+    const stars = Array.from({ length: 55 }, () => ({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      size: Math.random() * 2 + 1,
+      speed: Math.random() * 1.6 + 0.5
+    }));
+
+    const keys = {};
+
+    function shoot() {
+      if (gameOver) {
+        resetGame();
+        return;
+      }
+      const now = Date.now();
+      if (now < doubleLaserUntil) {
+        bullets.push({ x: player.x + 8, y: player.y - 4, w: 5, h: 15, speed: RAWAD_CONFIG.bulletSpeed });
+        bullets.push({ x: player.x + player.w - 13, y: player.y - 4, w: 5, h: 15, speed: RAWAD_CONFIG.bulletSpeed });
+      } else {
+        bullets.push({ x: player.x + player.w / 2 - 3, y: player.y - 8, w: 6, h: 16, speed: RAWAD_CONFIG.bulletSpeed });
+      }
+      playSound('laser');
+    }
+
+    function resetGame() {
+      score = 0;
+      health = RAWAD_CONFIG.startingLives;
+      doubleLaserUntil = 0;
+      shieldUntil = 0;
+      bullets.length = 0;
+      enemies.length = 0;
+      powerUps.length = 0;
+      particles.length = 0;
+      player.x = 190;
+      gameOver = false;
+    }
+
+    window.addEventListener('keydown', e => {
+      keys[e.code] = true;
+      if (e.code === 'Space') shoot();
+    });
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    const leftBtn = document.getElementById('leftBtn');
+    const rightBtn = document.getElementById('rightBtn');
+    const fireBtn = document.getElementById('fireBtn');
+
+    leftBtn.addEventListener('pointerdown', () => keys['ArrowLeft'] = true);
+    leftBtn.addEventListener('pointerup', () => keys['ArrowLeft'] = false);
+    leftBtn.addEventListener('pointerleave', () => keys['ArrowLeft'] = false);
+
+    rightBtn.addEventListener('pointerdown', () => keys['ArrowRight'] = true);
+    rightBtn.addEventListener('pointerup', () => keys['ArrowRight'] = false);
+    rightBtn.addEventListener('pointerleave', () => keys['ArrowRight'] = false);
+
+    fireBtn.addEventListener('pointerdown', shoot);
+    canvas.addEventListener('pointerdown', () => { if (gameOver) resetGame(); });
+
+    setInterval(() => {
+      if (!gameOver) {
+        const size = 42;
+        const style = MONSTER_STYLES[Math.floor(Math.random() * MONSTER_STYLES.length)];
+        enemies.push({
+          x: Math.random() * (canvas.width - size),
+          y: -size,
+          w: size,
+          h: size,
+          speed: 2.3 + Math.min(score / 160, 3.5),
+          wobblePhase: Math.random() * Math.PI * 2,
+          style
+        });
+      }
+    }, 900);
+
+    function spawnPowerUp(x, y) {
+      const type = Math.random() < 0.5 ? 'double' : 'shield';
+      powerUps.push({ x, y, size: 22, speed: 2.2, type });
+    }
+
+    function createExplosion(x, y, color) {
+      for (let i = 0; i < 16; i++) {
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 7,
+          vy: (Math.random() - 0.5) * 7,
+          life: 24,
+          color
+        });
+      }
+    }
+
+    function isColliding(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function drawCircularPhoto(cx, cy, radius, borderColor) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.clip();
+      const s = Math.min(pilotImg.width, pilotImg.height);
+      const sx = (pilotImg.width - s) / 2;
+      const sy = (pilotImg.height - s) / 2;
+      ctx.drawImage(pilotImg, sx, sy, s, s, cx - radius, cy - radius, radius * 2, radius * 2);
+      ctx.restore();
+
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    function drawRawadShip(x, y, w, h) {
+      const now = Date.now();
+      ctx.save();
+      ctx.translate(x + w / 2, y + h / 2);
+
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(-9, h / 2 - 4);
+      ctx.lineTo(0, h / 2 + 12 + Math.random() * 6);
+      ctx.lineTo(9, h / 2 - 4);
+      ctx.fill();
+
+      ctx.fillStyle = RAWAD_CONFIG.shipColor;
+      ctx.beginPath();
+      ctx.moveTo(0, -h / 2);
+      ctx.lineTo(w / 2, h / 2);
+      ctx.lineTo(0, h / 3);
+      ctx.lineTo(-w / 2, h / 2);
+      ctx.closePath();
+      ctx.fill();
+
+      if (pilotImgLoaded) {
+        drawCircularPhoto(0, 4, 15, '#facc15');
+      } else {
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 7, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (now < shieldUntil) {
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, w * 0.62, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function drawMonster(e, now) {
+      const st = e.style;
+      const wiggle = Math.sin(now * 0.012 + e.wobblePhase) * 4;
+      ctx.save();
+      ctx.translate(e.x + e.w / 2, e.y + e.h / 2);
+
+      ctx.strokeStyle = st.tentacle;
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      [-10, 0, 10].forEach((tx, idx) => {
+        const wave = Math.sin(now * 0.015 + e.wobblePhase + idx) * 4;
+        ctx.beginPath();
+        ctx.moveTo(tx, 10);
+        ctx.quadraticCurveTo(tx + wave, 18, tx - wave * 0.6, 23);
+        ctx.stroke();
+      });
+
+      ctx.fillStyle = st.horn;
+      ctx.beginPath();
+      ctx.moveTo(-11, -11);
+      ctx.lineTo(-17, -22);
+      ctx.lineTo(-5, -14);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(11, -11);
+      ctx.lineTo(17, -22);
+      ctx.lineTo(5, -14);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = st.body;
+      ctx.beginPath();
+      ctx.arc(0, -1, 17, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = st.eye;
+      ctx.beginPath();
+      ctx.arc(-6, -4, 4.2, 0, Math.PI * 2);
+      ctx.arc(6, -4, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath();
+      ctx.arc(-6 + wiggle * 0.25, -4, 1.8, 0, Math.PI * 2);
+      ctx.arc(6 + wiggle * 0.25, -4, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-10, -9);
+      ctx.lineTo(-2, -6);
+      ctx.moveTo(10, -9);
+      ctx.lineTo(2, -6);
+      ctx.stroke();
+
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fillRect(-8, 3, 16, 6);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-6, 3, 3, 3);
+      ctx.fillRect(3, 3, 3, 3);
+
+      ctx.restore();
+    }
+
+    function drawPowerUp(p) {
+      ctx.save();
+      ctx.translate(p.x + p.size / 2, p.y + p.size / 2);
+      ctx.fillStyle = p.type === 'double' ? '#facc15' : '#4ade80';
+      ctx.beginPath();
+      ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#090d16';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(p.type === 'double' ? '2X' : 'S', 0, 1);
+      ctx.restore();
+    }
+
+    function loop() {
+      const now = Date.now();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#ffffff';
+      for (const s of stars) {
+        s.y += s.speed;
+        if (s.y > canvas.height) { s.y = 0; s.x = Math.random() * canvas.width; }
+        ctx.globalAlpha = 0.65;
+        ctx.fillRect(s.x, s.y, s.size, s.size);
+      }
+      ctx.globalAlpha = 1;
+
+      if (!gameOver) {
+        if (keys['ArrowLeft'] && player.x > 6) player.x -= player.speed;
+        if (keys['ArrowRight'] && player.x < canvas.width - player.w - 6) player.x += player.speed;
+
+        drawRawadShip(player.x, player.y, player.w, player.h);
+
+        for (let i = bullets.length - 1; i >= 0; i--) {
+          const b = bullets[i];
+          b.y -= b.speed;
+          ctx.fillStyle = now < doubleLaserUntil ? '#facc15' : '#38bdf8';
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+          if (b.y < -20) bullets.splice(i, 1);
+        }
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const e = enemies[i];
+          e.y += e.speed;
+          e.x += Math.sin(now * 0.004 + e.wobblePhase) * 0.9;
+          e.x = Math.max(6, Math.min(canvas.width - e.w - 6, e.x));
+          drawMonster(e, now);
+
+          let hit = false;
+          for (let j = bullets.length - 1; j >= 0; j--) {
+            if (isColliding(bullets[j], e)) {
+              const cx = e.x + e.w / 2;
+              const cy = e.y + e.h / 2;
+              createExplosion(cx, cy, e.style.body);
+              playSound('boom');
+              if (Math.random() < 0.22) spawnPowerUp(cx - 11, cy - 11);
+              enemies.splice(i, 1);
+              bullets.splice(j, 1);
+              score += 10;
+              if (score > highScore) {
+                highScore = score;
+                try { localStorage.setItem('rawadHighScore', highScore); } catch (err) {}
+              }
+              hit = true;
+              break;
+            }
+          }
+          if (hit) continue;
+
+          if (isColliding(player, e) || e.y > canvas.height) {
+            createExplosion(e.x + e.w / 2, e.y + e.h / 2, '#f97316');
+            playSound('boom');
+            enemies.splice(i, 1);
+            if (now >= shieldUntil) {
+              health--;
+              if (health <= 0) gameOver = true;
+            }
+          }
+        }
+
+        for (let i = powerUps.length - 1; i >= 0; i--) {
+          const p = powerUps[i];
+          p.y += p.speed;
+          drawPowerUp(p);
+          const pBox = { x: p.x, y: p.y, w: p.size, h: p.size };
+          if (isColliding(player, pBox)) {
+            playSound('power');
+            if (p.type === 'double') doubleLaserUntil = now + RAWAD_CONFIG.powerUpDurationMs;
+            if (p.type === 'shield') shieldUntil = now + RAWAD_CONFIG.powerUpDurationMs;
+            powerUps.splice(i, 1);
+            continue;
+          }
+          if (p.y > canvas.height) powerUps.splice(i, 1);
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = p.life / 24;
+        ctx.fillRect(p.x, p.y, 4, 4);
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+      ctx.globalAlpha = 1;
+
+      let hudX = 14;
+      if (pilotImgLoaded) {
+        drawCircularPhoto(30, 32, 16, '#38bdf8');
+        hudX = 54;
+      }
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText(`${pilotName} • ${score}`, hudX, 30);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(`BEST: ${highScore}`, hudX, 48);
+      ctx.font = '19px sans-serif';
+      ctx.fillText('❤️'.repeat(Math.max(0, health)), canvas.width - 92, 32);
+
+      if (gameOver) {
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (pilotImgLoaded) {
+          drawCircularPhoto(canvas.width / 2, 165, 44, '#facc15');
+        }
+
+        ctx.fillStyle = '#f43f5e';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('MISSION OVER', canvas.width / 2, 250);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 20px sans-serif';
+        ctx.fillText(`${pilotName} — Galaxy Defender`, canvas.width / 2, 290);
+        ctx.fillStyle = '#fff';
+        ctx.font = '20px sans-serif';
+        ctx.fillText(`Score: ${score}  |  Best: ${highScore}`, canvas.width / 2, 326);
+        ctx.fillStyle = '#facc15';
+        ctx.font = '16px sans-serif';
+        ctx.fillText('Press SPACE or tap BLAST to defend again', canvas.width / 2, 370);
+        ctx.textAlign = 'left';
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
